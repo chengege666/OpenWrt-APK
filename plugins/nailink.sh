@@ -36,6 +36,199 @@ _nailink_manifest_record() {
         END { if (count!=1) exit 1; print line }' "$1"
 }
 
+# ---------- BTF 补齐（对齐 NaiLink 官方 install.sh）----------
+
+# 读取 /etc/openwrt_release 中单引号包裹的字段
+_nailink_release_value() {
+    awk -F "'" -v key="$1" '
+        $1 == key "=" && NF == 3 && $3 == "" { value=$2; count++ }
+        END { if (count != 1) exit 1; print value }
+    ' /etc/openwrt_release 2>/dev/null
+}
+
+# CPU 架构 -> manifest 中 btf-probe / kernel-btf 使用的标识
+_nailink_probe_cpu() {
+    case "$1" in
+        x86_64)    echo x86_64 ;;
+        aarch64)   echo arm64 ;;
+        armv7|armv7l) echo armv7 ;;
+        mipsel|mipsle) echo mipsle ;;
+        mips)      echo mips ;;
+        *)         return 1 ;;
+    esac
+}
+
+# 已安装内核包版本（kernel-xxx 去掉前缀）
+_nailink_kernel_package_version() {
+    command -v apk >/dev/null 2>&1 || return 1
+    apk list --installed kernel 2>/dev/null | awk '
+        $1 ~ /^kernel-[0-9]/ { v=substr($1,8); count++ }
+        END { if (count != 1) exit 1; print v }
+    '
+}
+
+# 按固件指纹 + CPU 读取 manifest 中的 "# kernel-btf" 记录
+_nailink_manifest_btf_record() {
+    awk -F '\t' -v id="$1" -v cpu="$2" '
+        $1 == "# kernel-btf" && NF == 6 && $2 == id && $3 == cpu { line=$0; count++ }
+        END { if (count != 1) exit 1; print line }
+    ' "$3"
+}
+
+# 下载并校验一条 support 记录对应的文件，成功时输出落盘路径
+# 参数: $1=manifest $2=arch $3=pkg $4=base_url $5=download_dir
+_nailink_fetch_support() {
+    local row file sum dest actual
+    row=$(_nailink_manifest_record "$1" support "$2" "$3") || return 1
+    file=$(printf '%s\n' "$row" | cut -f4)
+    sum=$(printf '%s\n' "$row" | cut -f5)
+    case "$file" in ''|.*|*[!a-zA-Z0-9._-]*) return 1 ;; esac
+    [ "${#sum}" = 64 ] || return 1
+    printf '%s\n' "$sum" | grep -Eq '^[a-f0-9]+$' || return 1
+    dest="$5/$file"
+    download_file "$4/$file" "$dest" || return 1
+    actual=$(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1)
+    [ "$actual" = "$sum" ] || return 1
+    printf '%s\n' "$dest"
+}
+
+# 运行兼容性检查，结果写入 <dir>/compatibility.json
+# 参数: $1=dir $2=probe $3=candidate(可空)
+_nailink_check_compat() {
+    local dir="$1" probe="$2" candidate="${3:-}"
+    if [ -n "$candidate" ]; then
+        DAED_BTF_PROBE="$probe" DAED_BTF_CANDIDATE="$candidate" \
+            sh "$dir/daed-check" --check > "$dir/compatibility.json" 2>/dev/null
+    else
+        DAED_BTF_PROBE="$probe" sh "$dir/daed-check" --check \
+            > "$dir/compatibility.json" 2>/dev/null
+    fi
+    [ -s "$dir/compatibility.json" ]
+}
+
+# 当前检查是否仍缺 BTF（只看 btf_missing，忽略其他无关 error）
+_nailink_btf_missing() {
+    local codes
+    command -v jsonfilter >/dev/null 2>&1 || return 0
+    codes=$(jsonfilter -i "$1/compatibility.json" -e '@.checks[*].code' 2>/dev/null) || return 0
+    printf '%s\n' "$codes" | grep -qx btf_missing
+}
+
+# 从固件自身软件源补齐 vmlinux-btf（严格匹配当前内核版本）
+_nailink_btf_from_feed() {
+    local kernel="$1" btf_version btf_revision
+    command -v apk >/dev/null 2>&1 || return 1
+    echo "[BTF] 检查固件软件源中的 vmlinux-btf..."
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 90 apk update >/dev/null 2>&1 || return 1
+        btf_version=$(timeout 90 apk search -x vmlinux-btf 2>/dev/null)
+    else
+        apk update >/dev/null 2>&1 || return 1
+        btf_version=$(apk search -x vmlinux-btf 2>/dev/null)
+    fi
+    btf_version=$(printf '%s\n' "$btf_version" | awk '$1 ~ /^vmlinux-btf-/ {sub(/^vmlinux-btf-/,"",$1); print $1}' | sort -u)
+    btf_revision=${btf_version#"$kernel"-}
+    [ "$btf_revision" != "$btf_version" ] || return 1
+    case "$btf_revision" in ''|*[!0-9r]*) return 1 ;; esac
+    printf '%s\n' "$btf_revision" | grep -Eq '^r?[0-9]+$' || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 90 apk add "vmlinux-btf=$btf_version" >/dev/null 2>&1 || return 1
+    else
+        apk add "vmlinux-btf=$btf_version" >/dev/null 2>&1 || return 1
+    fi
+    echo "[BTF] 已从软件源安装 vmlinux-btf=$btf_version"
+    return 0
+}
+
+# 从 NaiLink 发布包补齐备用 BTF
+# 参数: $1=dir $2=manifest $3=base_url $4=selected_arch $5=probe $6=kernel $7=probe_cpu
+_nailink_btf_from_release() {
+    local dir="$1" manifest="$2" base_url="$3" selected_arch="$4" probe="$5" kernel="$6" probe_cpu="$7"
+    local firmware release revision target arch kpkg identity row asset sum dest actual
+    local btf_dest tmp
+    firmware=$(_nailink_release_value DISTRIB_ID) || return 1
+    release=$(_nailink_release_value DISTRIB_RELEASE) || return 1
+    revision=$(_nailink_release_value DISTRIB_REVISION) || return 1
+    target=$(_nailink_release_value DISTRIB_TARGET) || return 1
+    arch=$(_nailink_release_value DISTRIB_ARCH) || return 1
+    [ "$arch" = "$selected_arch" ] || return 1
+    kpkg=$(_nailink_kernel_package_version) || return 1
+    identity=$(printf '%s\n' "$firmware" "$release" "$revision" "$target" "$arch" \
+        apk "$kernel" "$kpkg" | sha256sum)
+    identity=${identity%% *}
+    row=$(_nailink_manifest_btf_record "$identity" "$probe_cpu" "$manifest") || return 1
+    asset=$(printf '%s\n' "$row" | cut -f4)
+    case "$asset" in nailink-btf-*.btf) ;; *) return 1 ;; esac
+    sum=$(printf '%s\n' "$row" | cut -f5)
+    [ "${#sum}" = 64 ] || return 1
+    printf '%s\n' "$sum" | grep -Eq '^[a-f0-9]+$' || return 1
+    dest="$dir/$asset"
+    echo "[BTF] 找到匹配的备用 BTF: $asset"
+    download_file "$base_url/$asset" "$dest" || return 1
+    actual=$(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1)
+    [ "$actual" = "$sum" ] || { echo "[错误] 备用 BTF SHA-256 不匹配"; return 1; }
+    _nailink_check_compat "$dir" "$probe" "$dest" || return 1
+    _nailink_btf_missing "$dir" && return 1
+    btf_dest="/usr/lib/debug/boot/vmlinux-$kernel"
+    [ -e "$btf_dest" ] && return 1
+    mkdir -p "${btf_dest%/*}" 2>/dev/null || return 1
+    tmp=$(mktemp "${btf_dest%/*}/.nailink-btf.XXXXXX" 2>/dev/null) || return 1
+    if cp "$dest" "$tmp" 2>/dev/null && chmod 644 "$tmp" 2>/dev/null && \
+       ln -T "$tmp" "$btf_dest" 2>/dev/null; then
+        rm -f "$tmp" 2>/dev/null
+        echo "[BTF] 备用 BTF 已安装: $btf_dest"
+        return 0
+    fi
+    rm -f "$tmp" 2>/dev/null
+    return 1
+}
+
+# 四级补齐入口；成功返回 0，失败返回 1（调用方应中止安装）
+# 参数: $1=dir $2=manifest $3=base_url $4=selected_arch $5=probe_cpu
+_nailink_ensure_btf() {
+    local dir="$1" manifest="$2" base_url="$3" selected_arch="$4" probe_cpu="$5"
+    local kernel check_dest probe_dest probe
+
+    if ! command -v jsonfilter >/dev/null 2>&1 || [ ! -r /usr/share/libubox/jshn.sh ]; then
+        echo "[错误] 缺少 jsonfilter / jshn，无法运行 BTF 兼容性检查"
+        echo "[提示] 请先安装 LuCI 基础组件（luci-base）后重试"
+        return 1
+    fi
+
+    kernel=$(uname -r)
+    echo "[BTF] 下载兼容性检查器与 BTF 解析器..."
+    check_dest=$(_nailink_fetch_support "$manifest" all check "$base_url" "$dir") || {
+        echo "[错误] daed-check 下载/校验失败"; return 1; }
+    probe_dest=$(_nailink_fetch_support "$manifest" "$probe_cpu" btf-probe "$base_url" "$dir") || {
+        echo "[错误] btf-probe 下载/校验失败"; return 1; }
+    chmod 700 "$probe_dest" 2>/dev/null
+    probe="$probe_dest"
+
+    _nailink_check_compat "$dir" "$probe" || return 1
+    if ! _nailink_btf_missing "$dir"; then
+        echo "[BTF] 当前内核 BTF 可用，无需补齐"
+        return 0
+    fi
+
+    echo "[BTF] 当前内核缺少 BTF，尝试补齐..."
+    if _nailink_btf_from_feed "$kernel" && \
+       _nailink_check_compat "$dir" "$probe" && ! _nailink_btf_missing "$dir"; then
+        echo "[BTF] 补齐成功（固件软件源）"
+        return 0
+    fi
+    if _nailink_btf_from_release "$dir" "$manifest" "$base_url" "$selected_arch" \
+        "$probe" "$kernel" "$probe_cpu"; then
+        _nailink_check_compat "$dir" "$probe" || return 1
+        if ! _nailink_btf_missing "$dir"; then
+            echo "[BTF] 补齐成功（NaiLink 备用 BTF）"
+            return 0
+        fi
+    fi
+    echo "[错误] 内核 $kernel 缺少可用 BTF，软件源和 NaiLink 发布包均未取得匹配文件"
+    echo "[提示] 请使用提供 BTF 的同目标固件，或手动安装与固件构建匹配的 vmlinux-btf"
+    return 1
+}
+
 install_nailink() {
     echo ""
     echo "================================"
@@ -145,6 +338,20 @@ install_nailink() {
         echo "[错误] 运行时与 LuCI 包版本不一致"
         return 1
     fi
+
+    # CPU 类型 -> BTF 解析器标识（与 manifest 的 support 记录一致）
+    local probe_cpu
+    probe_cpu=$(_nailink_probe_cpu "$machine") || {
+        echo "[错误] 无法确定 BTF 解析器架构: $machine"
+        return 1
+    }
+
+    # BTF 补齐：dae 内核依赖匹配当前内核的 BTF，缺 BTF 则安装后无法启动
+    _nailink_ensure_btf "$download_dir" "${download_dir}/manifest.tsv" \
+        "$base_url" "$selected_arch" "$probe_cpu" || {
+        echo "[错误] BTF 检查未通过，已停止安装（避免装后 daed 无法启动）"
+        return 1
+    }
 
     local runtime_file plugin_file runtime_sum plugin_sum
     runtime_file=$(printf '%s\n' "$runtime" | cut -f4)
