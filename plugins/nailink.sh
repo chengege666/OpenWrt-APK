@@ -107,11 +107,21 @@ _nailink_check_compat() {
 }
 
 # 当前检查是否仍缺 BTF（只看 btf_missing，忽略其他无关 error）
+# 注意：jsonfilter 在没有任何 code 字段时会返回非 0（全部 check 为 ok 时即是），
+# 此时必须视为“不缺 BTF”。若写成 return 0，会把已补齐误判为仍缺，导致安装中止。
 _nailink_btf_missing() {
     local codes
-    command -v jsonfilter >/dev/null 2>&1 || return 0
-    codes=$(jsonfilter -i "$1/compatibility.json" -e '@.checks[*].code' 2>/dev/null) || return 0
+    command -v jsonfilter >/dev/null 2>&1 || return 1
+    codes=$(jsonfilter -i "$1/compatibility.json" -e '@.checks[*].code' 2>/dev/null) || return 1
     printf '%s\n' "$codes" | grep -qx btf_missing
+}
+
+# 兼容性检查是否完全通过（无 error）；用于确认候选 BTF 真正可用
+_nailink_compat_ok() {
+    local ok
+    command -v jsonfilter >/dev/null 2>&1 || return 1
+    ok=$(jsonfilter -i "$1/compatibility.json" -e '@.compatible' 2>/dev/null) || return 1
+    [ "$ok" = true ]
 }
 
 # 从固件自身软件源补齐 vmlinux-btf（严格匹配当前内核版本）
@@ -167,19 +177,29 @@ _nailink_btf_from_release() {
     download_file "$base_url/$asset" "$dest" || return 1
     actual=$(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1)
     [ "$actual" = "$sum" ] || { echo "[错误] 备用 BTF SHA-256 不匹配"; return 1; }
-    _nailink_check_compat "$dir" "$probe" "$dest" || return 1
-    _nailink_btf_missing "$dir" && return 1
+    if ! _nailink_check_compat "$dir" "$probe" "$dest"; then
+        echo "[错误] 备用 BTF 兼容性检查执行失败"
+        return 1
+    fi
+    if _nailink_btf_missing "$dir"; then
+        echo "[错误] 备用 BTF 未被识别：与当前内核 $kernel 不匹配"
+        echo "[诊断] $(cat "$dir/compatibility.json" 2>/dev/null)"
+        return 1
+    fi
     btf_dest="/usr/lib/debug/boot/vmlinux-$kernel"
     [ -e "$btf_dest" ] && return 1
     mkdir -p "${btf_dest%/*}" 2>/dev/null || return 1
     tmp=$(mktemp "${btf_dest%/*}/.nailink-btf.XXXXXX" 2>/dev/null) || return 1
-    if cp "$dest" "$tmp" 2>/dev/null && chmod 644 "$tmp" 2>/dev/null && \
-       ln -T "$tmp" "$btf_dest" 2>/dev/null; then
-        rm -f "$tmp" 2>/dev/null
-        echo "[BTF] 备用 BTF 已安装: $btf_dest"
-        return 0
+    if cp "$dest" "$tmp" 2>/dev/null && chmod 644 "$tmp" 2>/dev/null; then
+        # ln -T 在部分 BusyBox 版本不可用，失败时回退到普通 ln（目标已确认不存在）
+        if ln -T "$tmp" "$btf_dest" 2>/dev/null || ln "$tmp" "$btf_dest" 2>/dev/null; then
+            rm -f "$tmp" 2>/dev/null
+            echo "[BTF] 备用 BTF 已安装: $btf_dest"
+            return 0
+        fi
     fi
     rm -f "$tmp" 2>/dev/null
+    echo "[错误] 备用 BTF 写入 $btf_dest 失败"
     return 1
 }
 
