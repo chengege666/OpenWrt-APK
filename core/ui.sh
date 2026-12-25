@@ -16,7 +16,7 @@ show_main_menu() {
     echo "8.   APK 安装参数 (--allow-untrusted)"
     echo "9.   软件源修改"
     echo "10.  GitHub 下载加速"
-    echo "11.  一键设置自定义快捷呼出命令"
+    echo -e "\033[1;32m11.  一键设置自定义快捷呼出命令\033[0m"
     echo -e "\033[1;32m00.  卸载脚本\033[0m"
     echo -e "\033[1;32m000. 更新脚本\033[0m"
     echo -e "\033[1;32m0.   退出\033[0m"
