@@ -27,6 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "${SCRIPT_DIR}/core/expand-overlay.sh"
 . "${SCRIPT_DIR}/core/doctor.sh"
 . "${SCRIPT_DIR}/core/repo.sh"
+. "${SCRIPT_DIR}/core/shortcut.sh"
 
 . "${SCRIPT_DIR}/plugins/openclash.sh"
 . "${SCRIPT_DIR}/plugins/mosdns.sh"
@@ -105,6 +106,9 @@ main_menu() {
                 ;;
             10)
                 mirror_config_menu
+                ;;
+            11)
+                custom_shortcut_config
                 ;;
             00)
                 uninstall_store
@@ -580,7 +584,7 @@ uninstall_store() {
     echo "将删除以下内容："
     echo "  - 脚本目录: ${SCRIPT_DIR}"
     echo "  - 缓存目录: ${CACHE_DIR}"
-    echo "  - 快捷命令: /usr/bin/apk-store"
+    echo "  - 快捷命令: /usr/bin/apk-store 及自定义呼出命令"
     echo ""
     printf "确认卸载？(y/n): "
     read_input
@@ -589,6 +593,7 @@ uninstall_store() {
             rm -rf "${SCRIPT_DIR}"
             rm -rf "${CACHE_DIR}"
             rm -f /usr/bin/apk-store
+            shortcut_remove_all
             echo "[成功] 脚本已卸载"
             exit 0
             ;;
@@ -671,8 +676,8 @@ shortcut_config() {
     echo ""
 
     printf "输入快捷键 (单个字母，回车取消): "
-    read -r key < "$TTY" 2>/dev/null || read -r key
-    key=$(echo "$key" | tr -d '\r\n ')
+    read_input
+    local key="$choice"
 
     if [ -z "$key" ]; then
         echo "[取消] 已取消"
@@ -687,45 +692,43 @@ shortcut_config() {
     fi
 
     case "$key" in
-        1|2|3|4|0)
+        0|1|2|3|4|5|6|7|8|9)
             echo "[错误] 该快捷键已被系统占用"
             sleep 2
             return
             ;;
     esac
 
-    local target="/usr/bin/${key}"
-    local store_script="${SCRIPT_DIR}/store.sh"
+    shortcut_install "$key"
+    sleep 2
+}
 
-    if [ -L "$target" ] && [ "$(readlink "$target")" = "$store_script" ] 2>/dev/null; then
-        rm -f "$target"
-        echo "[删除] 快捷键 ${key} 已删除"
+custom_shortcut_config() {
+    echo ""
+    echo "================================"
+    echo " 一键设置自定义快捷呼出命令"
+    echo "================================"
+    echo ""
+
+    show_custom_shortcut_list
+    echo ""
+
+    printf "输入自定义命令名 (回车取消): "
+    read_input
+    local name="$choice"
+
+    if [ -z "$name" ]; then
+        echo "[取消] 已取消"
+        sleep 1
+        return
+    fi
+
+    if ! shortcut_validate_name "$name"; then
         sleep 2
         return
     fi
 
-    if [ -f "$target" ] || [ -L "$target" ]; then
-        local detected
-        detected=$(head -1 "$target" 2>/dev/null | grep -o "store.sh" || echo "")
-        if [ -n "$detected" ]; then
-            rm -f "$target"
-            echo "[删除] 快捷键 ${key} 已删除"
-            sleep 2
-            return
-        fi
-        echo "[错误] ${target} 已被其他命令占用，不能覆盖"
-        sleep 2
-        return
-    fi
-
-    cat > "$target" << EOF
-#!/bin/sh
-sh ${store_script}
-EOF
-    chmod +x "$target"
-
-    echo "[成功] 快捷键 ${key} 已设置"
-    echo "在终端输入 ${key} 即可启动 APK Store"
+    shortcut_install "$name"
     sleep 2
 }
 
@@ -734,14 +737,9 @@ run_custom_shortcut() {
     local key="$1"
     local target="/usr/bin/${key}"
 
-    [ -e "$target" ] || return 1
+    [ -e "$target" ] || [ -L "$target" ] || return 1
 
-    if [ -L "$target" ] && [ "$(readlink "$target")" = "${SCRIPT_DIR}/store.sh" ] 2>/dev/null; then
-        echo "[重启] 重新启动 APK Store..."
-        exec sh "${SCRIPT_DIR}/store.sh"
-    fi
-
-    if [ -f "$target" ] && head -1 "$target" 2>/dev/null | grep -q "${SCRIPT_DIR}/store.sh"; then
+    if shortcut_is_ours "$target"; then
         echo "[重启] 重新启动 APK Store..."
         exec sh "${SCRIPT_DIR}/store.sh"
     fi

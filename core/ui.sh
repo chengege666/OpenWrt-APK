@@ -16,6 +16,7 @@ show_main_menu() {
     echo "8.   APK 安装参数 (--allow-untrusted)"
     echo "9.   软件源修改"
     echo "10.  GitHub 下载加速"
+    echo "11.  一键设置自定义快捷呼出命令"
     echo -e "\033[1;32m00.  卸载脚本\033[0m"
     echo -e "\033[1;32m000. 更新脚本\033[0m"
     echo -e "\033[1;32m0.   退出\033[0m"
@@ -47,13 +48,10 @@ show_install_plugin_menu() {
 }
 
 show_shortcut_list() {
-    local found=0
+    local found=0 f
     for f in /usr/bin/?; do
-        [ -e "$f" ] || continue
-        if [ -L "$f" ] && [ "$(readlink "$f")" = "${SCRIPT_DIR}/store.sh" ] 2>/dev/null; then
-            echo "  $(basename "$f") -> Open APK Store"
-            found=1
-        elif [ -f "$f" ] && head -1 "$f" 2>/dev/null | grep -q "${SCRIPT_DIR}/store.sh"; then
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        if shortcut_is_ours "$f"; then
             echo "  $(basename "$f") -> Open APK Store"
             found=1
         fi
@@ -63,6 +61,26 @@ show_shortcut_list() {
     else
         echo ""
         echo "在终端输入以上字母即可启动 APK Store"
+    fi
+}
+
+show_custom_shortcut_list() {
+    local found=0 f name
+    for f in /usr/bin/*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        name=$(basename "$f")
+        # 单字母快捷键由第 4 项管理，这里只列多字符自定义命令
+        [ ${#name} -le 1 ] && continue
+        if shortcut_is_ours "$f"; then
+            echo "  ${name} -> Open APK Store"
+            found=1
+        fi
+    done
+    if [ "$found" -eq 0 ]; then
+        echo "[提示] 暂无已设置的自定义命令"
+    else
+        echo ""
+        echo "在终端输入以上命令即可呼出 APK Store"
     fi
 }
 
