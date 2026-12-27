@@ -32,6 +32,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "${SCRIPT_DIR}/plugins/mosdns.sh"
 . "${SCRIPT_DIR}/plugins/docker.sh"
 . "${SCRIPT_DIR}/plugins/luci-theme-aurora.sh"
+. "${SCRIPT_DIR}/plugins/luci-theme-carbon.sh"
 . "${SCRIPT_DIR}/plugins/lucky.sh"
 . "${SCRIPT_DIR}/plugins/luci-theme-argon.sh"
 . "${SCRIPT_DIR}/plugins/taskplan.sh"
@@ -245,6 +246,10 @@ install_plugin_menu() {
                 install_openbox
                 wait_for_enter
                 ;;
+            29)
+                install_luci_theme_carbon
+                wait_for_enter
+                ;;
 
             0)
                 return
@@ -376,6 +381,10 @@ uninstall_menu() {
                 uninstall_openbox
                 wait_for_enter
                 ;;
+            29)
+                uninstall_luci_theme_carbon
+                wait_for_enter
+                ;;
 
             0)
                 return
@@ -505,6 +514,10 @@ update_menu() {
                 ;;
             28)
                 update_openbox
+                wait_for_enter
+                ;;
+            29)
+                update_luci_theme_carbon
                 wait_for_enter
                 ;;
             0)

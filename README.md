@@ -186,6 +186,7 @@ apk add $(apk_get_opts) /path/to/package.apk
 | WeChatPush | 微信消息推送 |
 | Argon 主题 | 后台主题美化 |
 | Aurora 主题 | 后台主题美化 |
+| Carbon 主题 | 后台主题美化 |
 
 
 
