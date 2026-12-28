@@ -57,6 +57,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 [ -f "${SCRIPT_DIR}/plugins/honk.sh" ] && . "${SCRIPT_DIR}/plugins/honk.sh"
 [ -f "${SCRIPT_DIR}/plugins/watchcat.sh" ] && . "${SCRIPT_DIR}/plugins/watchcat.sh"
 [ -f "${SCRIPT_DIR}/plugins/openbox.sh" ] && . "${SCRIPT_DIR}/plugins/openbox.sh"
+[ -f "${SCRIPT_DIR}/plugins/luci-theme-istoreos.sh" ] && . "${SCRIPT_DIR}/plugins/luci-theme-istoreos.sh"
 
 
 TTY="/dev/tty"
@@ -250,6 +251,10 @@ install_plugin_menu() {
                 install_luci_theme_carbon
                 wait_for_enter
                 ;;
+            30)
+                install_luci_theme_istoreos
+                wait_for_enter
+                ;;
 
             0)
                 return
@@ -385,6 +390,10 @@ uninstall_menu() {
                 uninstall_luci_theme_carbon
                 wait_for_enter
                 ;;
+            30)
+                uninstall_luci_theme_istoreos
+                wait_for_enter
+                ;;
 
             0)
                 return
@@ -518,6 +527,10 @@ update_menu() {
                 ;;
             29)
                 update_luci_theme_carbon
+                wait_for_enter
+                ;;
+            30)
+                update_luci_theme_istoreos
                 wait_for_enter
                 ;;
             0)
