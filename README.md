@@ -187,7 +187,6 @@ apk add $(apk_get_opts) /path/to/package.apk
 | Argon 主题 | 后台主题美化 |
 | Aurora 主题 | 后台主题美化 |
 | Carbon 主题 | 后台主题美化 |
-| iStoreOS 风格 | 组合主题（Argon + iStore + 紫色配色） |
 
 
 

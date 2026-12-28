@@ -42,7 +42,7 @@ show_install_plugin_menu() {
     echo -e "  23. Daede (dae/daed界面)       24. AdZero (广告过滤/DNS)"
     echo -e "  25. NaiLink (科学上网)         26. Honk (科学上网)"
     echo -e "  27. WatchCat (断网守护)        28. Open-Box (科学上网)"
-    echo -e "  29. Carbon 主题 (后台主题)     30. iStoreOS 风格 (组合主题)"
+    echo -e "  29. Carbon 主题 (后台主题)"
     echo -e "  0.  返回上级"
     echo ""
 }
@@ -86,7 +86,7 @@ show_uninstall_menu() {
     echo -e "  23. 卸载 Daede (dae/daed界面)      24. 卸载 AdZero (广告过滤/DNS)"
     echo -e "  25. 卸载 NaiLink (科学上网)        26. 卸载 Honk (科学上网)"
     echo -e "  27. 卸载 WatchCat (断网守护)       28. 卸载 Open-Box (科学上网)"
-    echo -e "  29. 卸载 Carbon 主题 (后台主题)    30. 卸载 iStoreOS 风格 (组合主题)"
+    echo -e "  29. 卸载 Carbon 主题 (后台主题)"
     echo -e "  0.  返回上级"
     echo ""
 }
@@ -110,7 +110,7 @@ show_update_menu() {
     echo -e "  23. 更新 Daede (dae/daed界面)      24. 更新 AdZero (广告过滤/DNS)"
     echo -e "  25. 更新 NaiLink (科学上网)        26. 更新 Honk (科学上网)"
     echo -e "  27. 更新 WatchCat (断网守护)       28. 更新 Open-Box (科学上网)"
-    echo -e "  29. 更新 Carbon 主题 (后台主题)    30. 更新 iStoreOS 风格 (组合主题)"
+    echo -e "  29. 更新 Carbon 主题 (后台主题)"
     echo -e "  0.  返回上级"
     echo ""
 }
